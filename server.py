@@ -19,7 +19,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-HOST, PORT = "127.0.0.1", 8765
+HOST = "127.0.0.1"
+PORT = int(os.environ.get("PORT", "8765"))
 BASE = Path(__file__).resolve().parent
 DOWNLOADS = BASE / "downloads"
 DOWNLOADS.mkdir(exist_ok=True)
@@ -49,7 +50,38 @@ def to_seconds(t):
     return sec
 
 
+def _clock(sec):
+    """4695 -> '1-18-15', 90 -> '1-30' (no ':' because Windows forbids it in file names)"""
+    sec = int(sec)
+    h, m, s = sec // 3600, sec % 3600 // 60, sec % 60
+    return f"{h}-{m:02d}-{s:02d}" if h else f"{m}-{s:02d}"
+
+
+def _length(sec):
+    """314 -> '5m14s', 300 -> '5mins', 45 -> '45s', 3900 -> '1h5mins'"""
+    sec = int(round(sec))
+    h, m, s = sec // 3600, sec % 3600 // 60, sec % 60
+    if sec < 60:
+        return f"{s}s"
+    out = f"{h}h" if h else ""
+    if s:
+        return out + f"{m}m{s:02d}s"
+    return out + (f"{m}mins" if m else "")
+
+
+def section_label(start, end):
+    """Text added to the file name of a trimmed clip, e.g. ' 1-18-15 5m14s'."""
+    if not (start or end):
+        return ""
+    a = to_seconds(start) or 0.0
+    b = to_seconds(end)
+    if b is None:
+        return f" {_clock(a)} to-end"
+    return f" {_clock(a)} {_length(b - a)}"
+
+
 def build_cmd(url, mode, quality, start, end, playlist=False):
+    sec = section_label(start, end)
     cmd = [
         "yt-dlp", "--newline", "--progress", "--color", "never",
         "--progress-template",
@@ -60,9 +92,9 @@ def build_cmd(url, mode, quality, start, end, playlist=False):
     ]
     if playlist:
         cmd += ["--yes-playlist", "--ignore-errors",
-                "-o", str(DOWNLOADS / "%(playlist_title).100B" / "%(playlist_index)03d - %(title).120B [%(id)s].%(ext)s")]
+                "-o", str(DOWNLOADS / "%(playlist_title).100B" / f"%(playlist_index)03d - %(title).120B [%(id)s]{sec}.%(ext)s")]
     else:
-        cmd += ["--no-playlist", "-o", str(DOWNLOADS / "%(title).150B [%(id)s].%(ext)s")]
+        cmd += ["--no-playlist", "-o", str(DOWNLOADS / f"%(title).150B [%(id)s]{sec}.%(ext)s")]
     if mode == "audio":
         cmd += ["-x", "--audio-format", "mp3", "--audio-quality", "0"]
     else:
@@ -279,6 +311,8 @@ class Handler(BaseHTTPRequestHandler):
             for t in (start, end):
                 if t and not TIME_RE.match(t):
                     return self._json({"error": f"รูปแบบเวลาไม่ถูกต้อง: {t} (ใช้ เช่น 1:30 หรือ 0:01:30)"}, 400)
+            if start and end and to_seconds(end) <= to_seconds(start):
+                return self._json({"error": "เวลาจบต้องมากกว่าเวลาเริ่ม"}, 400)
             mode = "audio" if data.get("mode") == "audio" else "video"
             quality = data.get("quality") if data.get("quality") in QUALITIES else "1080"
             jobs = []
