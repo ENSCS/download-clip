@@ -28,7 +28,7 @@ DOWNLOADS.mkdir(exist_ok=True)
 JOBS = {}
 LOCK = threading.Lock()
 
-TIME_RE = re.compile(r"^\d{1,2}(:\d{1,2}){0,2}(\.\d+)?$")
+TIME_RE = re.compile(r"^\d{1,2}(:\d{1,2}){0,2}$")
 RANGE_RE = re.compile(r"Downloading \d+ time ranges?: ([\d.]+)-([\d.]+|inf)")
 ITEM_RE = re.compile(r"Downloading item (\d+) of (\d+)")
 FF_TIME_RE = re.compile(r"time=(-?)(\d+):(\d+):([\d.]+)")
@@ -306,11 +306,12 @@ class Handler(BaseHTTPRequestHandler):
             if bad:
                 return self._json({"error": "ลิงก์ไม่ถูกต้อง: " + bad[0]}, 400)
             playlist = bool(data.get("playlist"))
-            start = (data.get("start") or "").strip()
-            end = (data.get("end") or "").strip()
-            for t in (start, end):
+            # "1.18.15" and "1:18:15" both mean 1 h 18 min 15 s
+            start = (data.get("start") or "").strip().replace(".", ":")
+            end = (data.get("end") or "").strip().replace(".", ":")
+            for t, raw in ((start, data.get("start")), (end, data.get("end"))):
                 if t and not TIME_RE.match(t):
-                    return self._json({"error": f"รูปแบบเวลาไม่ถูกต้อง: {t} (ใช้ เช่น 1:30 หรือ 0:01:30)"}, 400)
+                    return self._json({"error": f"รูปแบบเวลาไม่ถูกต้อง: {raw.strip()} (ใช้ เช่น 1:30, 1.30 หรือ 1:18:15, 1.18.15)"}, 400)
             if start and end and to_seconds(end) <= to_seconds(start):
                 return self._json({"error": "เวลาจบต้องมากกว่าเวลาเริ่ม"}, 400)
             mode = "audio" if data.get("mode") == "audio" else "video"
