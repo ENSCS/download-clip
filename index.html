@@ -60,6 +60,10 @@
   .meta .actions { display: flex; gap: 6px; }
   .meta button { padding: 5px 10px; font-size: 13px; }
   .ok { color: var(--ok); } .err { color: var(--err); }
+  .cookie-row { margin-top: 16px; }
+  .cookie-row select { max-width: 260px; display: block; }
+  .job .hint-box { font-size: 13px; margin-top: 8px; padding: 10px 12px; border-radius: 9px;
+                   background: var(--field); border: 1px solid var(--line); }
   .footer { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); flex-wrap: wrap; }
   .empty { color: var(--muted); font-size: 14px; }
   @media (max-width: 520px) { .row { grid-template-columns: 1fr; } }
@@ -108,6 +112,20 @@
       <div class="hint">ใส่เป็น นาที:วินาที หรือ ชั่วโมง:นาที:วินาที ใช้ <b>.</b> แทน <b>:</b> ได้ เช่น 1.18.15 เว้นว่างช่องใดช่องหนึ่งได้ (ตั้งแต่ต้น / จนจบ)</div>
     </details>
 
+    <div class="cookie-row">
+      <label for="cookies">ใช้การล็อกอิน YouTube จาก</label>
+      <select id="cookies">
+        <option value="">ไม่ใช้</option>
+        <option value="chrome">Chrome</option>
+        <option value="safari">Safari</option>
+        <option value="firefox">Firefox</option>
+        <option value="edge">Edge</option>
+        <option value="opera">Opera</option>
+        <option value="brave">Brave</option>
+      </select>
+      <div class="hint">ใช้เมื่อ YouTube ขึ้นว่า "Sign in to confirm you're not a bot" ให้เลือกเบราว์เซอร์ที่ล็อกอิน YouTube ไว้ ข้อมูลอ่านในเครื่องนี้เท่านั้น ไม่ถูกส่งไปที่อื่น</div>
+    </div>
+
     <button class="primary" id="go" type="submit">ดาวน์โหลด</button>
   </form>
 
@@ -125,6 +143,8 @@
 <script>
 const $ = s => document.querySelector(s);
 let mode = "video";
+$("#cookies").value = localStorage.getItem("cookies") || "";
+$("#cookies").addEventListener("change", e => localStorage.setItem("cookies", e.target.value));
 const jobsEl = $("#jobs");
 
 async function api(path, body) {
@@ -158,7 +178,7 @@ $("#form").addEventListener("submit", async e => {
   const btn = $("#go"); btn.disabled = true;
   try {
     const { jobs } = await api("/api/download", {
-      urls, mode, playlist: $("#playlist").checked,
+      urls, mode, playlist: $("#playlist").checked, cookies: $("#cookies").value,
       quality: $("#quality").value, start: $("#start").value, end: $("#end").value
     });
     jobs.forEach(j => addJob(j.id, j.url));
@@ -215,6 +235,7 @@ async function poll(id, el) {
     info.textContent = "ยกเลิกแล้ว"; actions.innerHTML = "";
   } else {
     info.innerHTML = `<span class="err">✕ ${esc(j.error || "ดาวน์โหลดไม่สำเร็จ")}</span>`;
+    if (j.hint) el.insertAdjacentHTML("beforeend", `<div class="hint-box">💡 ${esc(j.hint)}</div>`);
     actions.innerHTML = "";
   }
 }

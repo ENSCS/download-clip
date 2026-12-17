@@ -33,6 +33,7 @@ RANGE_RE = re.compile(r"Downloading \d+ time ranges?: ([\d.]+)-([\d.]+|inf)")
 ITEM_RE = re.compile(r"Downloading item (\d+) of (\d+)")
 FF_TIME_RE = re.compile(r"time=(-?)(\d+):(\d+):([\d.]+)")
 FF_SPEED_RE = re.compile(r"speed=\s*([\d.]+)x")
+BROWSERS = {"chrome", "firefox", "safari", "edge", "opera", "brave"}
 QUALITIES = {"best": None, "1080": 1080, "720": 720, "480": 480, "360": 360}
 
 
@@ -80,10 +81,11 @@ def section_label(start, end):
     return f" {_clock(a)} {_length(b - a)}"
 
 
-def build_cmd(url, mode, quality, start, end, playlist=False):
+def build_cmd(url, mode, quality, start, end, playlist=False, cookies=None):
     sec = section_label(start, end)
     cmd = [
         "yt-dlp", "--newline", "--progress", "--color", "never",
+        *(["--cookies-from-browser", cookies] if cookies in BROWSERS else []),
         "--progress-template",
         "download:[PROG]%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s"
         "|%(info.playlist_index)s|%(info.n_entries)s",
@@ -213,7 +215,28 @@ def _run_job(job_id, cmd):
             job.update(status="done", percent=100, stage="เสร็จแล้ว",
                        warning=f"บางคลิปโหลดไม่ได้ ({len(errs)} คลิป) เช่น คลิปส่วนตัวหรือถูกลบ")
         else:
-            job.update(status="error", error=(errs[-1] if errs else f"yt-dlp จบด้วยรหัส {code}"))
+            err = errs[-1] if errs else f"yt-dlp จบด้วยรหัส {code}"
+            job.update(status="error", error=err, hint=error_hint(err, job.get("cookies")))
+
+
+def error_hint(err, cookies):
+    """Plain-language advice for errors people commonly hit."""
+    e = err.lower()
+    if "sign in to confirm" in e or "429" in e:
+        if not cookies:
+            return ("YouTube สงสัยว่าเป็นบอท (มักเกิดหลังโหลดเยอะ ๆ) ให้เลือกเบราว์เซอร์ที่ล็อกอิน YouTube ไว้"
+                    "ในช่อง \"ใช้การล็อกอิน YouTube จาก\" แล้วกดดาวน์โหลดอีกครั้ง หรือรอสักพักแล้วลองใหม่")
+        return ("ใช้การล็อกอินจากเบราว์เซอร์แล้วยังไม่ผ่าน ให้เปิด youtube.com ในเบราว์เซอร์นั้น"
+                "ตรวจว่าล็อกอินอยู่ แล้วลองใหม่ หรือรอสักพัก (YouTube จำกัดการโหลดชั่วคราว)")
+    if "cookie" in e or "keyring" in e or "decrypt" in e or "operation not permitted" in e:
+        if cookies == "safari":
+            return ("อ่านคุกกี้ของ Safari ไม่ได้ ต้องให้สิทธิ์ Full Disk Access กับแอป Terminal ก่อน "
+                    "(System Settings → Privacy & Security → Full Disk Access) หรือเลือกเบราว์เซอร์อื่น")
+        return ("อ่านคุกกี้จากเบราว์เซอร์ไม่ได้ ตรวจว่าติดตั้งและเคยล็อกอิน YouTube ในเบราว์เซอร์นั้น "
+                "ถ้ามีหน้าต่างขอรหัสผ่าน Keychain ให้กด Allow แล้วลองใหม่")
+    if "private video" in e or "video unavailable" in e:
+        return "คลิปนี้เป็นคลิปส่วนตัวหรือถูกลบแล้ว"
+    return ""
 
 
 def run_update(job_id):
@@ -316,6 +339,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "เวลาจบต้องมากกว่าเวลาเริ่ม"}, 400)
             mode = "audio" if data.get("mode") == "audio" else "video"
             quality = data.get("quality") if data.get("quality") in QUALITIES else "1080"
+            cookies = data.get("cookies") if data.get("cookies") in BROWSERS else None
             jobs = []
             for url in urls:
                 jid = uuid.uuid4().hex[:10]
@@ -324,7 +348,8 @@ class Handler(BaseHTTPRequestHandler):
                              "warning": "", "url": url, "playlist": playlist,
                              "sec_start": (to_seconds(start) or 0.0) if (start or end) else None,
                              "sec_end": to_seconds(end)}
-                cmd = build_cmd(url, mode, quality, start, end, playlist)
+                JOBS[jid]["cookies"] = cookies
+                cmd = build_cmd(url, mode, quality, start, end, playlist, cookies)
                 threading.Thread(target=run_job, args=(jid, cmd), daemon=True).start()
                 jobs.append({"id": jid, "url": url})
             return self._json({"jobs": jobs})
